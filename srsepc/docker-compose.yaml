@@ -1,0 +1,22 @@
+# srsEPC core ONLY — the terminal (eNB/UE) containers do NOT start with the core.
+# Bring the radio chain up separately (see skills/ue-test, item T3):
+#   docker compose -f ../srslte/docker-compose-srsran-4g.yaml --env-file ../srslte/env/srsepc.env up -d
+services:
+  srsepc:
+    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_srslte:v23.11
+    container_name: srsepc
+    privileged: true        # SGi tun device (srs_spgw_sgi) requires NET_ADMIN
+    command: ["srsepc", "/etc/srsran/epc.conf"]
+    volumes:
+      - ./epc.conf:/etc/srsran/epc.conf:ro
+      - ./user_db.csv:/etc/srsran/user_db.csv
+    networks:
+      default:
+        ipv4_address: ${MME_IP}
+
+networks:
+  default:
+    name: srs_epc_net
+    ipam:
+      config:
+        - subnet: 172.23.0.0/24

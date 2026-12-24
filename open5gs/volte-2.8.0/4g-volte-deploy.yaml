@@ -283,7 +283,8 @@ services:
       default:
         ipv4_address: ${PYHSS_IP}
   icscf:
-    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_kamailio:v2.7.7-embedded
+    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_kamailio:v6.1.3
+    pull_policy: missing
     container_name: icscf
     dns: ${DNS_IP}
     volumes:
@@ -306,7 +307,8 @@ services:
       default:
         ipv4_address: ${ICSCF_IP}
   scscf:
-    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_kamailio:v2.7.7-embedded
+    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_kamailio:v6.1.3
+    pull_policy: missing
     container_name: scscf
     dns: ${DNS_IP}
     volumes:
@@ -329,7 +331,8 @@ services:
       default:
         ipv4_address: ${SCSCF_IP}
   pcscf:
-    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_kamailio:v2.7.7-embedded
+    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_kamailio:v6.1.3
+    pull_policy: missing
     container_name: pcscf
     dns: ${DNS_IP}
     privileged: true
@@ -362,7 +365,8 @@ services:
       default:
         ipv4_address: ${PCSCF_IP}
   smsc:
-    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_kamailio:v2.7.7-embedded
+    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_kamailio:v6.1.3
+    pull_policy: missing
     container_name: smsc
     dns: ${DNS_IP}
     volumes:

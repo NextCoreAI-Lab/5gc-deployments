@@ -10,6 +10,7 @@ together with their RAN / UE simulators (UERANSIM, gnbsim, srsRAN).
 ├── open5gs/       # Open5GS core deployments (multiple versions)
 ├── oai/           # OpenAirInterface CN5G deployment
 ├── free5gc/       # free5GC deployment
+├── srsepc/        # standalone srsEPC 4G EPC core (RAN/UE chain started separately from srslte/)
 ├── ueransim/      # UERANSIM gNB/UE simulators (per core)
 ├── gnbsim/        # gnbsim simulator (OAI only)
 └── srslte/        # srsRAN 4G eNB/UE over ZMQ (Open5GS EPC)
@@ -67,6 +68,32 @@ using the internal port, so the host mapping is only needed for an external gNB.
 
 > All free5GC version directories share the same bridge name (`br-free5gc`) and subnet (10.100.200.0/24), so only **one** free5GC deployment can run at a time. Bring down any other running core first (e.g. `docker compose -f <other-core>/docker-compose.yaml down`) before starting a new one, otherwise the network/bridge and container names (`amf`, `smf`, `upf`, `mongodb`, `ueransim`, ...) will conflict.
 
+### srsEPC (`srsepc/`)
+
+Standalone 4G EPC core ONLY (image `docker_srslte:v23.11`, srsRAN_4G 23.11); network `srs_epc_net`
+(172.23.0.0/24); no external core network required. Terminal (eNB/UE) containers do NOT start with
+the stack — the radio chain is brought up on demand from `srslte/`.
+
+| Service | IP | Role |
+|----|----|----|
+| `srsepc` | 172.23.0.10 | MME/SPGW/HSS (`epc.conf`, `user_db.csv`); SGi tun 172.16.0.1 — the only container the stack starts |
+| `srsenb_zmq` | 172.23.0.25 | eNB over ZMQ; config `../srslte/config/enb_zmq.conf` — on demand (RAN chain) |
+| `srsue_zmq` | 172.23.0.26 | UE over ZMQ; config `../srslte/config/ue_zmq.conf` — on demand (RAN chain) |
+
+```bash
+cd srsepc && docker compose up -d                          # deploy (core only)
+cd ../srslte && docker compose -f docker-compose-srsran-4g.yaml --env-file env/srsepc.env up -d
+docker logs srsue_zmq | tail                               # expect: Network attach successful. IP: 172.16.0.2
+docker exec srsue_zmq ping -I tun_srsue -c 3 172.16.0.1    # E2E data path via SGi
+```
+
+- PLMN 001/01, TAC 1, APN `internet`; UE credentials in `srsepc/.env` (`UE1_IMSI/KI/OP`, milenage)
+  must match a `user_db.csv` row (default: ue2, IMSI 001010123456780); the chain profile
+  `../srslte/env/srsepc.env` mirrors them.
+- eNB/UE config placeholders (MME_IP, MCC/MNC, SRS_*_IP, UE1_*) are substituted from the chain
+  profile (`../srslte/env/srsepc.env`) by the
+  image entrypoint (`srslte_init.sh`); UE/eNB runtime logs land in `../srslte/config/`.
+
 ## RAN / UE Simulators
 
 ### UERANSIM (`ueransim/`)
@@ -92,9 +119,28 @@ Note: the two image families use different configuration mechanisms and are NOT 
 
 ### srsRAN (`srslte/`)
 
-| Target core | Image | Origin | Notes |
+Image `swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_srslte:v23.11` (same build family as docker_open5gs,
+based on **srsRAN_4G 23.11** — `srsepc`/`srsenb`/`srsue` binaries). eNB/UE run in privileged containers
+over ZMQ (no RF hardware); all chains reuse the shared configs in `srslte/config/` via the image
+entrypoint `srslte_init.sh` (placeholders `MME_IP`/`AMF_IP`, `MCC`/`MNC`, `SRS_*_IP`, `UE1_*` substituted
+from env). Bring up ONE chain at a time (container names / ZMQ ports / config dir are shared).
+
+| Chain | Compose + env profile | Target | Status |
 |----|----|----|----|
-| Open5GS (EPC/4G) | `swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_srslte:v23.11` | Same build as docker_open5gs, based on **srsRAN_4G 23.11** | eNB + UE connected via ZMQ (no RF hardware needed); network `docker_open5gs_default` |
+| 4G LTE (eNB + UE) | `docker-compose-srsran-4g.yaml` + `env/open5gs-4g.env` | Open5GS 4G stacks (vowifi-2.8.1, MME 172.22.0.9) | ✅ verified: attach + E2E ping (UE 172.28.0.3 → pool gw) |
+| ENDC/5G (gnb + NR UE) | `docker-compose-srsran-endc.yaml` + `env/open5gs-endc.env` | any (env profile decides) | ⚠️ partial: `gnb_zmq` speaks NGAP (NG-Setup OK vs vonr AMF 172.22.0.10); UE-side NR attach blocked (`PBCH-MIB: CRC failed`) |
+
+```bash
+cd srslte
+# open5gs 4G: start a 4G core first (e.g. vowifi-2.8.1), then
+docker compose -f docker-compose-srsran-4g.yaml --env-file env/open5gs-4g.env up -d
+docker logs srsue_zmq | tail                               # Found PLMN Id=46009 ... Network attach successful. IP: 172.28.0.x
+docker exec srsue_zmq ping -I tun_srsue -c 3 172.28.0.1    # E2E data path
+```
+
+UE credentials live in the env profile (`UE1_IMSI/KI/OP`) and must match the core's subscriber DB
+(provision via Open5GS WebUI or `coresimrunner` — see `skills/ue-test`). UE/eNB runtime logs land in
+`srslte/config/ue.log` / `enb.log`.
 
 ## Deployment Notes
 
@@ -102,7 +148,8 @@ Note: the two image families use different configuration mechanisms and are NOT 
 1. **Networks are external**: simulator compose files attach to networks created by the
    corresponding core deployment. Start the core first.
 2. **IP planning**: NF/simulator IPs are fixed in the compose files; keep simulator IPs
-   (UERANSIM gNB 172.22.0.23/10.100.200.204, srsRAN eNB 172.22.0.25, UE 172.22.0.26)
+   (UERANSIM gNB 172.22.0.23/10.100.200.204, srsRAN eNB 172.22.0.22 / UE 172.22.0.34 / gNB 172.22.0.37
+   on `docker_open5gs_default`, or 172.23.0.25/.26 on `srs_epc_net`)
    aligned with `AMF_IP`/`MME_IP` used by the core.
 3. **Subscription data must match simulators**: PLMN, K/OPc, slice (S-NSSAI) and DNN/APN
    configured in the simulators must exist in the core's subscriber database

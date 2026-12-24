@@ -1,0 +1,53 @@
+# srsRAN 4G LTE terminal-testing chain (ZMQ eNB + UE) against an EXTERNAL 4G core network.
+# Usage: docker compose -f docker-compose-srsran-4g.yaml --env-file env/<target>.env up -d
+# Targets: env/open5gs-4g.env (open5gs volte/vowifi MME). srsEPC uses its own built-in stack (../srsepc).
+# NOTE: 5G SA (AMF/NGAP) is NOT possible with docker_srslte (srsRAN_4G image: no gnb/nr-ue binary).
+# Tear down before running the ENDC chain (shared IPs / ZMQ ports / config dir):
+#   docker compose -f docker-compose-srsran-4g.yaml down
+services:
+  srsenb_zmq:
+    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_srslte:v23.11
+    container_name: srsenb_zmq
+    stdin_open: true
+    tty: true
+    privileged: true
+    environment:
+      - COMPONENT_NAME=enb_zmq
+      - MCC=${MCC}
+      - MNC=${MNC}
+      - MME_IP=${MME_IP}
+      - SRS_ENB_IP=${SRS_ENB_IP}
+      - SRS_UE_IP=${SRS_UE_IP}
+    volumes:
+      - ./config:/mnt/srslte
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+    networks:
+      default:
+        ipv4_address: ${SRS_ENB_IP}
+
+  srsue_zmq:
+    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_srslte:v23.11
+    container_name: srsue_zmq
+    stdin_open: true
+    tty: true
+    privileged: true
+    environment:
+      - COMPONENT_NAME=ue_zmq
+      - UE1_IMSI=${UE1_IMSI}
+      - UE1_KI=${UE1_KI}
+      - UE1_OP=${UE1_OP}
+      - SRS_ENB_IP=${SRS_ENB_IP}
+      - SRS_UE_IP=${SRS_UE_IP}
+    volumes:
+      - ./config:/mnt/srslte
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+    networks:
+      default:
+        ipv4_address: ${SRS_UE_IP}
+
+networks:
+  default:
+    external: true
+    name: ${CORE_NET_NAME}

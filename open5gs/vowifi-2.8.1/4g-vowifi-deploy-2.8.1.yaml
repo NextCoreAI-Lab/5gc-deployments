@@ -95,8 +95,10 @@ services:
     expose:
       - "8805/udp"
       - "2152/udp"
-        #    ports:
-        #      - "2152:2152/udp"
+    ports:
+      # SGW-U advertises the host IP (SGWU_ADVERTISE_IP) to the eNB for S1-U; publish it so
+      # bridge-side srsENB GTP-U uplink reaches the container
+      - "2152:2152/udp"
     networks:
       default:
         ipv4_address: ${SGWU_IP}
