@@ -25,6 +25,9 @@ services:
       - .env
     environment:
       - COMPONENT_NAME=webui
+      # embedded webui_init.sh does not export DB_URI; without it mongoose
+      # defaults to mongodb://127.0.0.1 and the webui crashes at startup
+      - DB_URI=mongodb://${MONGO_IP}/open5gs
     volumes:
       - /etc/timezone:/etc/timezone:ro
       - /etc/localtime:/etc/localtime:ro

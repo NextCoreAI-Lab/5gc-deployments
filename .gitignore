@@ -4,6 +4,10 @@
 # Mirrors the `src` rule in the project-root .gitignore.
 oai/2.2.1-tls/src/
 
+# Local checkout of upstream free5gc/tngfue; the Dockerfile clones the pinned
+# TNGFUE_COMMIT at image build time and never COPYs src/. Do not commit as gitlink.
+tngfue/src/
+
 # Common temporary files that should not be uploaded
 *.log
 *.swp

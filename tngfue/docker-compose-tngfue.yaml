@@ -1,0 +1,50 @@
+version: "3.8"
+
+# TNGFUE terminal chain — SEPARATE from the core stack (free5gc/4.2.3-tngf).
+# Two containers sharing one image, built by ./Dockerfile (official free5gc/tngfue
+# source, cloned and pinned at build time — never patched). Published to SWR tagged
+# with the free5GC core version it pairs with: v4.2.2, because the tngfue GSM IEI
+# encoding only parses on smf <= v4.2.2 (see free5gc/4.2.3-tngf notes).
+#   tnap   : hostapd WPA2-EAP AP, bridged into the core privnet (10.100.200.25)
+#   tngfue : official tngfue wpa_supplicant (EAP-VENDOR-TEST + IKEv2), no docker
+#            network — its only LAN attachment is the hwsim radio wlan0
+# Bring-up order:
+#   1. core:  cd ../free5gc/4.2.3-tngf && docker compose up -d
+#   2. here:  docker compose -f docker-compose-tngfue.yaml up -d --build
+#   3. host:  ./setup-hwsim.sh          (moves hwsim phys into the containers)
+#   4. UE:    docker exec -d tngfue /scripts/ue-run.sh
+# Teardown: docker compose -f docker-compose-tngfue.yaml down && ./teardown-hwsim.sh
+
+services:
+  tnap:
+    container_name: tnap
+    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_tngfue:v4.2.2
+    build: .
+    command: bash /scripts/tnap-entry.sh
+    volumes:
+      - ./config/hostapd.conf:/etc/hostapd/hostapd.conf:ro
+      - ./scripts:/scripts:ro
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    networks:
+      free5gc:
+        ipv4_address: 10.100.200.25
+
+  tngfue:
+    container_name: tngfue
+    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_tngfue:v4.2.2
+    command: sleep infinity
+    volumes:
+      - ./config/wpa_supplicant.conf:/tngfue/wpa_supplicant.conf:ro
+      - ./config/sec.conf:/tngfue/wpa_supplicant/sec.conf
+      - ./scripts:/scripts:ro
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    network_mode: none
+
+networks:
+  free5gc:
+    external: true
+    name: 423-tngf_privnet

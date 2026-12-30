@@ -3,18 +3,6 @@
 Deployment collection for multiple open-source 5G core networks (Open5GS, OAI CN5G, free5gc)
 together with their RAN / UE simulators (UERANSIM, gnbsim, srsRAN).
 
-## Repository Layout
-
-```
-5gc-deployments/
-├── open5gs/       # Open5GS core deployments (multiple versions)
-├── oai/           # OpenAirInterface CN5G deployment
-├── free5gc/       # free5GC deployment
-├── srsepc/        # standalone srsEPC 4G EPC core (RAN/UE chain started separately from srslte/)
-├── ueransim/      # UERANSIM gNB/UE simulators (per core)
-├── gnbsim/        # gnbsim simulator (OAI only)
-└── srslte/        # srsRAN 4G eNB/UE over ZMQ (Open5GS EPC)
-```
 
 ## Core Network Versions
 
@@ -62,7 +50,7 @@ using the internal port, so the host mapping is only needed for an external gNB.
 
 | Version directory | Images | Notes |
 |----|----|----|
-| `4.3.0` | **Official** `free5gc/*:v4.3.0` images (`tngf`/`nef`/`ueransim` stay `:latest`, as in `4.2.3`) | Standard NRF-based deployment sharing `../config` + `../cert`; network `430_privnet` (10.100.200.0/24, bridge `br-free5gc`); PLMN 208/93. Start with `docker compose up -d`, then run the UE inside the gNB container: `docker exec -it ueransim bash -c "./nr-ue -c ./config/uecfg.yaml"`. The `dbdata` volume starts empty, so provision subscribers first (UE `imsi-208930000000001..005`, Ki `8baf473f2f8fd09487cccbd7097c6862`, OPc `8e27b6af0e692e750f32667a3b14605d`) via the WebConsole (`http://<host>:5000`, `admin`/`free5gc`) or `coresimrunner --mode provision --core-network free5gc`. Verified end-to-end with UERANSIM v3.3.0: gNB NG-Setup + UE initial registration (5G-AKA), two PDU sessions (`uesimtun0` 10.60.0.1 / slice 1-010203, `uesimtun1` 10.61.0.1 / slice 1-112233), `ping 8.8.8.8` at 0% loss via both tunnels and DNS via the SMF-provided 8.8.8.8. Note: `tngf` exits on startup (host networking + hard-coded bind IP `192.168.1.103`) and is not required for the UERANSIM test |
+| `4.3.0` | **Official** `free5gc/*:v4.3.0` images (`tngf`/`nef`/`ueransim` stay `:latest`, as in `4.2.3`) | Standard NRF-based deployment sharing `../config` + `../cert`; network `430_privnet` (10.100.200.0/24, bridge `br-free5gc`); PLMN 208/93. Start with `docker compose up -d`, then run the UE inside the gNB container: `docker exec -it ueransim bash -c "./nr-ue -c ./config/uecfg.yaml"`. The `dbdata` volume starts empty, so provision subscribers first (UE `imsi-208930000000001..005`, Ki `8baf473f2f8fd09487cccbd7097c6862`, OPc `8e27b6af0e692e750f32667a3b14605d`) via the WebConsole (`http://<host>:5000`, `admin`/`free5gc`) or coresimrunner's full-CLI `provision` mode (`.env`/`--env-file` provisioning is deprecated upstream; parameter set in `skills/ue-test` T1). Verified end-to-end with UERANSIM v3.3.0: gNB NG-Setup + UE initial registration (5G-AKA), two PDU sessions (`uesimtun0` 10.60.0.1 / slice 1-010203, `uesimtun1` 10.61.0.1 / slice 1-112233), `ping 8.8.8.8` at 0% loss via both tunnels and DNS via the SMF-provided 8.8.8.8. Note: `tngf` exits on startup (host networking + hard-coded bind IP `192.168.1.103`) and is not required for the UERANSIM test |
 | `4.2.2` | **Official** `free5gc/*` images | Standard deployment with MongoDB; network `422-free5gc_privnet` (10.100.200.0/24); default PLMN 208/93 |
 | `ulcl` | **Official** `free5gc/*:v4.2.3` images | ULCL (uplink classifier) deployment modeled after `free5gc-compose/docker-compose-ulcl.yaml`: topology `gNB1 -> I-UPF -> PSA-UPF` with UE pool 10.60.0.0/16; traffic to 1.0.0.1/32 breaks out at I-UPF (`config/ULCL/uerouting.yaml`), everything else egresses at PSA-UPF. Start with `docker compose up -d`, then run the UE inside the gNB container: `docker exec -it ueransim bash -c "./nr-ue -c config/uecfg.yaml"` (uses `config/uecfg-ulcl.yaml`, subscriber `imsi-208930000000001`). SMF requires `-u ./config/uerouting.yaml`; MongoDB volume `ulcl_dbdata` is pre-seeded with the subscribers from the 4.2.3 deployment |
 
@@ -139,7 +127,7 @@ docker exec srsue_zmq ping -I tun_srsue -c 3 172.28.0.1    # E2E data path
 ```
 
 UE credentials live in the env profile (`UE1_IMSI/KI/OP`) and must match the core's subscriber DB
-(provision via Open5GS WebUI or `coresimrunner` — see `skills/ue-test`). UE/eNB runtime logs land in
+(provision via Open5GS WebUI or coresimrunner's full-CLI `provision` mode — see `skills/ue-test` T1). UE/eNB runtime logs land in
 `srslte/config/ue.log` / `enb.log`.
 
 ## Deployment Notes

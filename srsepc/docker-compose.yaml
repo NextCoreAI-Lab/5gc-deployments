@@ -1,18 +1,31 @@
 # srsEPC core ONLY — the terminal (eNB/UE) containers do NOT start with the core.
-# Bring the radio chain up separately (see skills/ue-test, item T3):
-#   docker compose -f ../srslte/docker-compose-srsran-4g.yaml --env-file ../srslte/env/srsepc.env up -d
+# The radio chain is a separate stack owned by skills/ue-test (item T3); bring it up
+# only after this core is healthy.
+#
+# UE internet egress is part of this stack: ./sgi-nat-init.sh is mounted read-only and
+# used as the entrypoint, so it runs BEFORE srsepc and installs one MASQUERADE rule for
+# the UE pool (10.60.0.0/24 in epc.conf [spgw]) inside this container's own netns.
+# The host firewall and routing table are never touched — docker's existing
+# 172.23.0.0/24 MASQUERADE carries the traffic out once the source becomes 172.23.0.10 —
+# and the rule dies with the container, so `docker compose down` needs no cleanup.
+# docker_srslte ships no iptables/nft, so the hook installs it once when absent (needs
+# network); if that fails it warns and srsepc still starts.
 services:
   srsepc:
     image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_srslte:v23.11
     container_name: srsepc
-    privileged: true        # SGi tun device (srs_spgw_sgi) requires NET_ADMIN
+    privileged: true        # SGi tun device (srs_spgw_sgi) + the NAT rule require NET_ADMIN
+    entrypoint: ["/bin/sh", "/sgi-nat-init.sh"]
     command: ["srsepc", "/etc/srsran/epc.conf"]
+    environment:
+      - UE_POOL=${UE_POOL:-10.60.0.0/24}   # keep in sync with epc.conf [spgw] sgi_if_addr
     volumes:
       - ./epc.conf:/etc/srsran/epc.conf:ro
       - ./user_db.csv:/etc/srsran/user_db.csv
+      - ./sgi-nat-init.sh:/sgi-nat-init.sh:ro
     networks:
       default:
-        ipv4_address: ${MME_IP}
+        ipv4_address: ${MME_IP:-172.23.0.10}
 
 networks:
   default:
