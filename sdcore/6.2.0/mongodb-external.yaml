@@ -1,0 +1,115 @@
+# External single-node MongoDB replica set for SD-Core 5G control plane.
+# Used with 5g-control-plane.mongodb.enabled: false (documented external MongoDB mode).
+# Runs on emptyDir (no StorageClass / PVC required) and is initialized as rs0 so that
+# NRF change streams (config.nrf.cfgFiles.nrfcfg.yaml.configuration.mongoDBStreamEnable) work.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sdcore-5g
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongodb
+  namespace: sdcore-5g
+  labels:
+    app: mongodb
+spec:
+  clusterIP: None
+  selector:
+    app: mongodb
+  ports:
+    - name: mongodb
+      port: 27017
+      protocol: TCP
+      targetPort: 27017
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mongodb
+  namespace: sdcore-5g
+spec:
+  serviceName: mongodb
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mongodb
+  template:
+    metadata:
+      labels:
+        app: mongodb
+    spec:
+      containers:
+        - name: mongod
+          image: docker.io/library/mongo:6.0
+          imagePullPolicy: IfNotPresent
+          args: ["--replSet", "rs0", "--bind_ip_all", "--port", "27017"]
+          ports:
+            - name: mongodb
+              containerPort: 27017
+          readinessProbe:
+            exec:
+              command: ["mongosh", "--quiet", "--eval", "quit(db.adminCommand('ping').ok ? 0 : 1)"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: data
+              mountPath: /data/db
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mongodb-rs-init
+  namespace: sdcore-5g
+spec:
+  backoffLimit: 5
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: rs-init
+          image: docker.io/library/mongo:6.0
+          imagePullPolicy: IfNotPresent
+          command: ["bash", "-ec"]
+          args:
+            - |
+              H="mongodb-0.mongodb.sdcore-5g.svc.cluster.local"
+              ready=""
+              for i in $(seq 1 60); do
+                if mongosh "mongodb://$H:27017/?serverSelectionTimeoutMS=2000" --quiet --eval "db.adminCommand('ping')" >/dev/null 2>&1; then
+                  ready=1
+                  break
+                fi
+                sleep 2
+              done
+              [ "$ready" = "1" ]
+
+              mongosh "mongodb://$H:27017/?serverSelectionTimeoutMS=5000" --quiet --eval "
+                var initiated = false;
+                try {
+                  var st = rs.status();
+                  if (st.ok === 1) initiated = true;
+                } catch (e) {}
+                if (!initiated) {
+                  var res = rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: '${H}:27017' }] });
+                  printjson(res);
+                } else {
+                  print('Replica set rs0 already initialized');
+                }
+              "
+
+              primary=""
+              for i in $(seq 1 60); do
+                if [ "$(mongosh "mongodb://$H:27017/?serverSelectionTimeoutMS=2000" --quiet --eval 'print(db.hello().isWritablePrimary)' 2>/dev/null)" = "true" ]; then
+                  primary=1
+                  break
+                fi
+                sleep 2
+              done
+              [ "$primary" = "1" ]
+              echo "MongoDB rs0 is PRIMARY"

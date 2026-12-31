@@ -1,0 +1,159 @@
+# UERANSIM gNB + UE and an N6 Data Network (DN) test endpoint for SD-Core 5G on Kubernetes.
+# Test-side asset owned by ue-test (T10). From repo root:
+#   kubectl apply -f 5gc-deployments/ueransim/sdcore/ueransim.yaml
+# Apply after `helm install` of sdcore/6.2.0 so that NADs `access-net` and `core-net` exist in sdcore-5g.
+# Must stay consistent with ../../sdcore/6.2.0/values.yaml: NAD names, gateways (access.gateway 172.22.0.11,
+# core.gateway 172.22.1.1), UPF core IP 172.22.1.3, SimApp PLMN/keys and UE pool subnet 10.60.0.0/24.
+#
+# Network layout (macvlan bridge mode on dedicated host dummy links n3-dummy / n6-dummy):
+# - gNB N2 (NGAP/SCTP 38412): pod eth0 (Flannel IP, __POD_IP__) -> Service amf:38412.
+# - gNB N3 (GTP-U): secondary interface net1 on NAD access-net, IP 172.22.0.11/24.
+#   UPF `access` interface is on the same NAD (172.22.0.3/24) -> direct L2 N3 adjacency.
+# - UE RLS (radio link simulation): linkIp = gNB pod IP, gnbSearchList = same pod IP
+#   (gNB and UE share the pod network namespace, traffic loops back locally).
+# - DN endpoint (standalone bare Pod, 1 container, acts as external Data Network on N6):
+#   net1 on NAD core-net with IP 172.22.1.1/24 (= UPF core.gateway).
+#   Route 10.60.0.0/24 (UE pool 10.60.0.1/24 network subnet) via 172.22.1.3 (UPF core IP) out net1.
+#   MASQUERADE on eth0 for UE pool traffic lets UEs reach external/Internet IPs (e.g. 8.8.8.8, dns-primary)
+#   through the 5G tunnel -> UPF N6 -> DN NAT -> pod eth0 (Flannel/host NAT) instead of dropping unroutable 10.60.0.x.
+#
+# Secondary interfaces pin static MACs because BESS route_control.py keys per-host routes by IP and
+# never updates a learned MAC for an unchanged IP. If a recreated pod got a new random MAC, BESS would
+# keep forwarding to the stale MAC until upf-0 is restarted.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ueransim-config
+  namespace: sdcore-5g
+data:
+  gnb.yaml: |
+    mcc: '208'
+    mnc: '93'
+    nci: '0x000000010'
+    idLength: 32
+    tac: 1
+    linkIp: __POD_IP__
+    ngapIp: __POD_IP__
+    gtpIp: 172.22.0.11
+    amfConfigs:
+      - address: amf
+        port: 38412
+    slices:
+      - sst: 0x01
+        sd: 0x010203
+    ignoreStreamIds: true
+  ue.yaml: |
+    supi: 'imsi-208930100007500'
+    mcc: '208'
+    mnc: '93'
+    key: '5122250214c33e723a5dd523fc145fc0'
+    op: '981d464c7c52eb6e5036234984ad0bcf'
+    opType: 'OPC'
+    amf: '8000'
+    imei: '356938035643803'
+    imeiSv: '4370816125816151'
+    gnbSearchList:
+      - __POD_IP__
+    uacAic:
+      mps: false
+      mcs: false
+    uacAcc:
+      normalClass: 0
+      class11: false
+      class12: false
+      class13: false
+      class14: false
+      class15: false
+    sessions:
+      - type: 'IPv4'
+        apn: 'internet'
+        slice:
+          sst: 0x01
+          sd: 0x010203
+    configured-nssai:
+      - sst: 0x01
+        sd: 0x010203
+    default-nssai:
+      - sst: 0x01
+        sd: 0x010203
+    integrity:
+      IA1: true
+      IA2: true
+      IA3: true
+    ciphering:
+      EA0: true
+      EA1: true
+      EA2: true
+      EA3: true
+    integrityMaxRate:
+      uplink: 'full'
+      downlink: 'full'
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ueransim
+  namespace: sdcore-5g
+  labels:
+    app: ueransim
+  annotations:
+    k8s.v1.cni.cncf.io/networks: '[{"name": "access-net", "ips": ["172.22.0.11/24"], "mac": "02:00:00:00:fc:0b"}]'
+spec:
+  containers:
+    - name: gnb
+      image: docker.io/library/docker_ueransim:v3.2.8
+      imagePullPolicy: IfNotPresent
+      env:
+        - name: POD_IP
+          valueFrom:
+            fieldRef:
+              fieldPath: status.podIP
+      command: ["bash", "-ec"]
+      args:
+        - 'sed "s/__POD_IP__/$POD_IP/g" /config/gnb.yaml > /tmp/gnb.yaml && exec /UERANSIM/build/nr-gnb -c /tmp/gnb.yaml'
+      volumeMounts:
+        - name: config
+          mountPath: /config
+          readOnly: true
+    - name: ue
+      image: docker.io/library/docker_ueransim:v3.2.8
+      imagePullPolicy: IfNotPresent
+      securityContext:
+        privileged: true
+      env:
+        - name: POD_IP
+          valueFrom:
+            fieldRef:
+              fieldPath: status.podIP
+      command: ["bash", "-ec"]
+      args:
+        - 'sed "s/__POD_IP__/$POD_IP/g" /config/ue.yaml > /tmp/ue.yaml && exec /UERANSIM/build/nr-ue -c /tmp/ue.yaml'
+      volumeMounts:
+        - name: config
+          mountPath: /config
+          readOnly: true
+  volumes:
+    - name: config
+      configMap:
+        name: ueransim-config
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: dn
+  namespace: sdcore-5g
+  labels:
+    app: dn
+  annotations:
+    k8s.v1.cni.cncf.io/networks: '[{"name": "core-net", "ips": ["172.22.1.1/24"], "mac": "02:00:00:00:fa:01"}]'
+spec:
+  containers:
+    - name: dn
+      image: docker.io/library/docker_ueransim:v3.2.8
+      imagePullPolicy: IfNotPresent
+      securityContext:
+        capabilities:
+          add: ["NET_ADMIN"]
+      command: ["bash", "-ec"]
+      args:
+        - ip route replace 10.60.0.0/24 via 172.22.1.3 dev net1 && iptables -t nat -A POSTROUTING -s 10.60.0.0/24 -o eth0 -j MASQUERADE && exec sleep infinity

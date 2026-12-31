@@ -1,0 +1,117 @@
+# Custom Helm values override for the official SD-Core umbrella chart.
+# Chart: oci://ghcr.io/omec-project/sd-core, version 6.2.0
+# Reference: https://github.com/omec-project/sdcore-helm-charts/blob/main/sdcore-helm-charts/README.md
+
+5g-control-plane:
+  # Test/CI deployment: do not request 2 CPU cores per NF.
+  resources:
+    enabled: false
+  # External MongoDB mode (documented in SD-Core 5G deployment guide).
+  # Avoids the MongoDB operator, PVCs and a default StorageClass.
+  mongodb:
+    enabled: false
+  config:
+    mongodb:
+      name: aether
+      url: "mongodb://mongodb-0.mongodb.sdcore-5g.svc.cluster.local:27017/?replicaSet=rs0"
+      authUrl: "mongodb://mongodb-0.mongodb.sdcore-5g.svc.cluster.local:27017/?replicaSet=rs0"
+
+# SimApp provisions SD-Core default subscribers (IMSI 208930100007500..509,
+# key 5122250214c33e723a5dd523fc145fc0, opc 981d464c7c52eb6e5036234984ad0bcf),
+# slice SST 1 / SD 010203, DNN internet, UE IP pool 10.60.0.1/24.
+omec-sub-provision:
+  resources:
+    enabled: false
+  config:
+    simapp:
+      cfgFiles:
+        simapp.yaml:
+          configuration:
+            # Helm replaces lists on values merge (no element-wise list merge),
+            # so the complete device-groups entry is specified here.
+            device-groups:
+              - name: "gnbsim-user-group1"
+                imsis:
+                  - "208930100007500"
+                  - "208930100007501"
+                  - "208930100007502"
+                  - "208930100007503"
+                  - "208930100007504"
+                  - "208930100007505"
+                  - "208930100007506"
+                  - "208930100007507"
+                  - "208930100007508"
+                  - "208930100007509"
+                msisdns:
+                  - "msisdn-9000000001"
+                  - "msisdn-9000000002"
+                  - "msisdn-9000000003"
+                  - "msisdn-9000000004"
+                  - "msisdn-9000000005"
+                  - "msisdn-9000000006"
+                  - "msisdn-9000000007"
+                  - "msisdn-9000000008"
+                  - "msisdn-9000000009"
+                  - "msisdn-9000000010"
+                ip-domain-name: "pool1"
+                ip-domains:
+                  - dnn: internet
+                    dns-primary: "8.8.8.8"
+                    mtu: 1460
+                    ue-ip-pool: "10.60.0.1/24"
+                    ue-dnn-qos:
+                      dnn-mbr-downlink: 5
+                      dnn-mbr-uplink: 2
+                      bitrate-unit: Mbps
+                      traffic-class:
+                        name: "gold"
+                        qci: 9
+                        arp: 6
+                        pdb: 300
+                        pelr: 6
+                site-info: "enterprise"
+
+# BESS UPF in af_packet mode over macvlan on dedicated host dummy interfaces.
+omec-user-plane:
+  resources:
+    enabled: false
+  config:
+    # Disable the chart's arping sidecar: its image lacks CAP_NET_RAW so its ping loop fails
+    # every 10s. route_control.py already probes gateway ARPs and learns neighbor MACs itself.
+    gratuitousArp:
+      enabled: false
+    upf:
+      hugepage:
+        enabled: false
+      sriov:
+        enabled: false
+      # Keep ran.subnet distinct from access.ip's connected subnet: bess-init runs
+      # `ip route replace <ran.subnet> via <access.gateway>`, which must not overwrite
+      # the connected route 172.22.0.0/24 dev access used to reach gNB N3 directly.
+      ran:
+        subnet: 172.22.2.0/24
+      # access and core use separate dummy parent NICs (created by host-n3-n6-dummy.sh) instead
+      # of both sharing ens3: macvlan bridge mode floods ARP broadcasts across all macvlan ports
+      # on the same parent, and Linux arp_ignore=0 makes BOTH access and core reply to ARPs for
+      # each other's IPs, sending GTP-U traffic to the wrong interface/MAC. Separate dummy
+      # masters give N3 and N6 isolated L2 broadcast domains on a single-node cluster.
+      # MACs are pinned via chart-supported access.mac/core.mac.
+      access:
+        ipam: static
+        cniPlugin: macvlan
+        iface: n3-dummy
+        mac: "02:00:00:00:fc:03"
+        ip: 172.22.0.3/24
+        # gNB N3 IP on the N3 macvlan segment (answers ARP and gateway ping).
+        gateway: 172.22.0.11
+      core:
+        ipam: static
+        cniPlugin: macvlan
+        iface: n6-dummy
+        mac: "02:00:00:00:fa:03"
+        ip: 172.22.1.3/24
+        # DN test endpoint IP on the N6 macvlan segment (core-net NAD, 172.22.1.1).
+        gateway: 172.22.1.1
+      cfgFiles:
+        upf.jsonc:
+          mode: af_packet
