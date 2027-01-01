@@ -223,8 +223,8 @@ services:
     expose:
       - "53/udp"
     ports:
-      - "${DOCKER_HOST_IP}:53:53/tcp"
-      - "${DOCKER_HOST_IP}:53:53/udp"
+      - "53:53/tcp"
+      - "53:53/udp"
     networks:
       default:
         ipv4_address: ${DNS_IP}
@@ -455,8 +455,8 @@ services:
       - "500/tcp"
       - "4500/udp"
     ports:
-      - "${DOCKER_HOST_IP}:500:500/udp"
-      - "${DOCKER_HOST_IP}:4500:4500/udp"
+      - "500:500/udp"
+      - "4500:4500/udp"
     networks:
       default:
         ipv4_address: ${OSMOEPDG_IP}
