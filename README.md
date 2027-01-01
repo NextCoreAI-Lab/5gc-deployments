@@ -1,11 +1,8 @@
 # 5GC Deployments
 
 Curated assets for open-source 4G/5G cores (Open5GS, OAI CN5G, free5GC, SD-Core, srsEPC) and
-RAN/UE simulators (UERANSIM, gnbsim, srsRAN, TNGFUE).
-
-- Procedures: `skills/core-deploy` (deploy) and `skills/ue-test` (test). This file is only a
-  directory index; per-scenario details live in the directories and in
-  `skills/core-deploy/reference.md`.
+RAN/UE simulators (UERANSIM, gnbsim, srsRAN, TNGFUE). This file is a directory index;
+per-scenario details live in the directories themselves.
 
 ## Open5GS (`open5gs/`)
 
