@@ -1,0 +1,12 @@
+#!/bin/sh
+# sudo shim for oaisoftwarealliance/oai-hss:v1.2.0.
+#
+# The image's make_certs.sh detects containers by grepping /proc/self/cgroup for
+# "docker" — empty on cgroup-v2 hosts, so it runs `sudo -S -E cp ...` to install the
+# generated freeDiameter certs. sudo does not exist inside the image (exit 127).
+# This shim strips sudo's leading options and execs the command; bind-mount it at
+# /usr/local/bin/sudo (first in the image's PATH) via docker-compose.yaml.
+while [ "${1#-}" != "$1" ]; do
+  shift
+done
+exec "$@"

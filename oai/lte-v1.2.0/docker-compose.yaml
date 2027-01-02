@@ -1,0 +1,204 @@
+# OAI LTE (4G EPC) core — adapted from openair-epc-fed docker-compose/magma-mme-demo @ v1.2.0.
+#
+# Why not "lte-v2.2.2": no such EPC release exists. The OAI CN5G line has v2.2.x images
+# (oai-amf/smf/...), but the 4G EPC line ends at v1.2.0. Also, the legacy oai-mme was
+# obsoleted on 2022-02-25 (oaisoftwarealliance/oai-mme has no pullable tags); the only
+# supported MME here is magma-mme:latest.
+#
+# Deviations from the upstream demo (verified against v1.2.0 images):
+#   - subnets moved off 192.168.x.x: public 172.26.0.0/24, private 172.26.1.0/24
+#   - db_init uses restart: on-failure (plain retry until cassandra answers) instead of
+#     the ignored deploy.restart_policy / manual two-step of the upstream tutorial
+#   - DNS 8.8.8.8 / 8.8.4.4 (upstream pointed at the tutorial host), TZ Asia/Shanghai
+#   - trf_gen dropped (terminal chain lives in ../../srslte/oai/)
+#   - OP_KEY feeds the HSS runtime (rendered hss_rel14.json "optkey"); the OPc stored
+#     per subscriber is derived from OP_KEY + LTE_K (MILENAGE) — see README.md
+#
+# Bring-up order (see README.md):
+#   1. docker compose up -d cassandra db_init   # wait for "OK" in oai-lte-db-init logs
+#   2. docker compose up -d                     # everything else
+#   3. docker compose ps                        # all healthy
+# Terminal chain: ../../srslte/oai/docker-compose-oai-4g.yaml
+
+version: "3.8"
+
+services:
+  cassandra:
+    image: cassandra:2.1
+    container_name: oai-lte-cassandra
+    networks:
+      private_net:
+        ipv4_address: 172.26.1.10
+    environment:
+      CASSANDRA_CLUSTER_NAME: "OAI HSS Cluster"
+      CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+    healthcheck:
+      test: /bin/bash -c "nodetool status"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  db_init:
+    image: cassandra:2.1
+    container_name: oai-lte-db-init
+    depends_on: [cassandra]
+    restart: on-failure    # cqlsh exits non-zero until cassandra is ready; INSERTs are upserts so re-runs are safe
+    networks:
+      private_net:
+        ipv4_address: 172.26.1.12
+    volumes:
+      - ./oai_db.cql:/home/oai_db.cql
+    entrypoint: /bin/bash -c "cqlsh --file /home/oai_db.cql 172.26.1.10 && echo 'OK'"
+
+  oai_hss:
+    image: oaisoftwarealliance/oai-hss:v1.2.0
+    container_name: oai-lte-hss
+    privileged: true
+    depends_on: [cassandra]
+    volumes:
+      # make_certs.sh misdetects cgroup-v2 hosts and calls sudo (absent in the image)
+      - ./sudo:/usr/local/bin/sudo:ro
+    networks:
+      private_net:
+        ipv4_address: 172.26.1.11
+      public_net:
+        ipv4_address: 172.26.0.130
+    environment:
+      TZ: Asia/Shanghai
+      REALM: openairinterface.org
+      HSS_FQDN: hss.openairinterface.org
+      PREFIX: /openair-hss/etc
+      cassandra_Server_IP: 172.26.1.10
+      # rendered into hss_rel14.json "optkey"; the HSS derives the per-subscriber OPc
+      # from this OP + LTE_K (MILENAGE) — verified in vhss.users_imsi (see README.md)
+      OP_KEY: 1006020f0a478bf6b699f15c062e42b3
+      LTE_K: fec86ba6eb707ed08905757b1bb44b8f
+      APN1: oai.ipv4
+      APN2: oai2.ipv4
+      FIRST_IMSI: 222010100001120
+      NB_USERS: 30
+    healthcheck:
+      test: /bin/bash -c "pgrep oai_hss"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:6.0.5
+    container_name: oai-lte-redis
+    privileged: true
+    networks:
+      public_net:
+        ipv4_address: 172.26.0.148
+    volumes:
+      - ./redis_extern.conf:/usr/local/etc/redis/redis.conf
+    entrypoint: /bin/bash -c "redis-server /usr/local/etc/redis/redis.conf"
+    healthcheck:
+      test: /bin/bash -c "redis-cli -h 172.26.0.148 -p 6380 ping"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  magma_mme:
+    image: oaisoftwarealliance/magma-mme:latest
+    container_name: oai-lte-mme
+    hostname: mme
+    privileged: true
+    depends_on: [oai_hss, redis]
+    networks:
+      public_net:
+        ipv4_address: 172.26.0.149
+    environment:
+      TZ: Asia/Shanghai
+      REALM: openairinterface.org
+      PREFIX: /openair-mme/etc
+      HSS_HOSTNAME: hss
+      HSS_FQDN: hss.openairinterface.org
+      HSS_REALM: openairinterface.org
+      MME_FQDN: mme.openairinterface.org
+      FEATURES: mme_oai
+    volumes:
+      - ./mme_fd.sprint.conf:/magma-mme/etc/mme_fd.conf.tmplt
+      - ./mme.conf:/magma-mme/etc/mme.conf
+      - ./mme-cfg.sh:/magma-mme/scripts/mme-cfg.sh
+    entrypoint: /bin/bash -c "cd /magma-mme/scripts; ./mme-cfg.sh"
+    healthcheck:
+      test: /bin/bash -c "pgrep oai_mme"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  oai_spgwc:
+    image: oaisoftwarealliance/oai-spgwc:v1.2.0
+    privileged: true
+    depends_on: [magma_mme]
+    container_name: oai-lte-spgwc
+    networks:
+      public_net:
+        ipv4_address: 172.26.0.132
+    environment:
+      TZ: Asia/Shanghai
+      SGW_INTERFACE_NAME_FOR_S11: eth0
+      PGW_INTERFACE_NAME_FOR_SX: eth0
+      DEFAULT_DNS_IPV4_ADDRESS: 8.8.8.8
+      DEFAULT_DNS_SEC_IPV4_ADDRESS: 8.8.4.4
+      PUSH_PROTOCOL_OPTION: 'true'
+      APN_NI_1: oai.ipv4
+      APN_NI_2: oai2.ipv4
+      DEFAULT_APN_NI_1: oai.ipv4
+      UE_IP_ADDRESS_POOL_1: '12.1.1.2 - 12.1.1.254'
+      UE_IP_ADDRESS_POOL_2: '12.0.0.2 - 12.0.0.254'
+      UE_MTU_IPV4: 1500
+      MCC: '222'
+      MNC: '01'
+      MNC03: '001'
+      TAC: 1
+      GW_ID: 1
+      REALM: openairinterface.org
+    healthcheck:
+      test: /bin/bash -c "pgrep oai_spgwc"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  oai_spgwu:
+    image: oaisoftwarealliance/oai-spgwu-tiny:v1.2.0
+    privileged: true
+    depends_on: [oai_spgwc]
+    container_name: oai-lte-spgwu
+    networks:
+      public_net:
+        ipv4_address: 172.26.0.133
+    environment:
+      TZ: Asia/Shanghai
+      PID_DIRECTORY: /var/run
+      INSTANCE: 1
+      SGW_INTERFACE_NAME_FOR_S1U_S12_S4_UP: eth0
+      PGW_INTERFACE_NAME_FOR_SGI: eth0
+      SGW_INTERFACE_NAME_FOR_SX: eth0
+      SPGWC0_IP_ADDRESS: 172.26.0.132
+      NETWORK_UE_IP: '12.1.1.0/24'
+      NETWORK_UE_NAT_OPTION: 'yes'    # MASQUERADE inside the spgwu container — no host iptables needed
+      MCC: '222'
+      MNC: '01'
+      MNC03: '001'
+      TAC: 1
+      GW_ID: 1
+      REALM: openairinterface.org
+    healthcheck:
+      test: /bin/bash -c "pgrep oai_spgwu"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+networks:
+  private_net:
+    name: oai-lte-private-net
+    ipam:
+      config:
+        - subnet: 172.26.1.0/24
+  public_net:
+    name: oai-lte-public-net
+    ipam:
+      config:
+        - subnet: 172.26.0.0/24

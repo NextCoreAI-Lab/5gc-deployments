@@ -1,0 +1,103 @@
+# srsRAN 4G terminal chain (ZMQ eNB + srsUE) for the OAI LTE core in ../../oai/lte-v1.2.0.
+#
+# Modeled on ../srsepc/docker-compose-srsepc-4g.yaml — same shared container names
+# (srsenb_zmq / srsue_zmq: the srsRAN family runs one chain at a time) and the same
+# config-rendering mechanism (./config:/mnt/srslte + srslte_init.sh sed placeholders).
+# Only the target differs: OAI magma-mme instead of srsEPC, hence PLMN 222/01, the
+# HSS-provisioned IMSI/K/OPc and APN oai.ipv4 (patched in config/ue_zmq.conf).
+#
+# Bring-up order (the core stack never starts terminal containers):
+#   1. cd ../../oai/lte-v1.2.0 && docker compose up -d   # core on oai-lte-public-net 172.26.0.0/24
+#      (bring-up detail in ../../oai/lte-v1.2.0/README.md — cassandra/db_init first)
+#   2. docker rm -f srsenb_zmq srsue_zmq                 # if another srsRAN chain is running
+#   3. docker compose -f docker-compose-oai-4g.yaml up -d
+#   4. docker logs -f srsue_zmq                          # wait for "Network attach successful. IP: 12.1.1.x"
+#      (the post_start hook moves the UE default route into tun_srsue once it appears)
+# Teardown: docker compose -f docker-compose-oai-4g.yaml down
+#           cd ../../oai/lte-v1.2.0 && docker compose down
+#
+# Acceptance criteria (measured on this host, 2027-01-03):
+#   srsue_zmq   : "Found PLMN: Id=22201, TAC=1" -> "Network attach successful. IP: 12.1.1.2"
+#   oai-lte-mme : "Sent Initial context Setup Request" + "ATTACH COMPLETE received,
+#                 enter state EMM-REGISTERED" (oai_mme logs to /var/log/mme.log in the
+#                 container, NOT to stdout)
+#   docker exec srsue_zmq ping -I tun_srsue -c 4 1.1.1.1 -> 0% loss (~116 ms)
+#   docker exec srsue_zmq ping -c 10 1.1.1.1  -> 0% loss (~113 ms); 223.5.5.5 also 0%
+#   tcpdump on br-<net-id> 'udp port 2152' shows GTP-U both ways:
+#     172.26.0.150.2152 > 172.26.0.133.2152 and the reverse (UL/DL echo pairs)
+#   ⚠ ping 172.26.0.133 is NOT bearer proof: the UE eth0 shares the subnet with the
+#   SPGW-U — force -I tun_srsue, or use internet targets (default route is the tun).
+#
+# No host port is published on purpose — publishing 2152/udp would collide with an
+# open5GS SGW-U / free5GC UPF that already maps it on this host.
+
+version: "3.8"
+
+services:
+  srsenb_zmq:
+    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_srslte:v23.11
+    container_name: srsenb_zmq
+    stdin_open: true
+    tty: true
+    privileged: true
+    environment:
+      - COMPONENT_NAME=enb_zmq
+      # PLMN broadcast by the eNB; must equal GUMMEI_LIST/TAC_LIST MCC/MNC in
+      # ../../oai/lte-v1.2.0/mme.conf and the SPGW-C TAC
+      - MCC=${MCC:-222}
+      - MNC=${MNC:-01}
+      # oai-lte-mme container IP: S1AP + GTP-C/GTP-U target (mme.conf MME_IPV4_ADDRESS_FOR_S1_MME)
+      - MME_IP=${MME_IP:-172.26.0.149}
+      - SRS_ENB_IP=${SRS_ENB_IP:-172.26.0.150}
+      - SRS_UE_IP=${SRS_UE_IP:-172.26.0.151}
+    volumes:
+      - ./config:/mnt/srslte
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+    expose:
+      - "36412/sctp"
+      - "2152/udp"
+      - "2000/tcp"
+      - "2001/tcp"
+    networks:
+      default:
+        ipv4_address: ${SRS_ENB_IP:-172.26.0.150}
+
+  srsue_zmq:
+    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_srslte:v23.11
+    container_name: srsue_zmq
+    stdin_open: true
+    tty: true
+    privileged: true        # srsUE creates tun_srsue for the default EPS bearer
+    environment:
+      - COMPONENT_NAME=ue_zmq
+      # Row provisioned by oai-lte-hss (see ../../oai/lte-v1.2.0/README.md): FIRST_IMSI
+      # and LTE_K, with the OPc the HSS derives from OP_KEY + LTE_K (verified in the
+      # vhss.users_imsi row). NOTE: OPc form — changing one of the three without the
+      # others shows up as a MAC-check failure in the MME.
+      - UE1_IMSI=${UE1_IMSI:-222010100001120}
+      - UE1_KI=${UE1_KI:-fec86ba6eb707ed08905757b1bb44b8f}
+      - UE1_OP=${UE1_OP:-c42449363bbad02b66d16bc975d77cc1}
+      - SRS_ENB_IP=${SRS_ENB_IP:-172.26.0.150}
+      - SRS_UE_IP=${SRS_UE_IP:-172.26.0.151}
+    volumes:
+      - ./config:/mnt/srslte
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+    expose:
+      - "2000/tcp"
+      - "2001/tcp"
+    networks:
+      default:
+        ipv4_address: ${SRS_UE_IP:-172.26.0.151}
+    # srsUE 23.11 [gw] never installs a default route, so eth0 keeps the docker default
+    # and internet-bound traffic would bypass the bearer entirely. Wait for the EPS-bearer
+    # tun, then move the default into it. Plain device route on purpose: the OAI SPGW-U
+    # NATs out of its own container and does not answer ARP for a gateway IP.
+    post_start:
+      - command: ["sh", "-c", "for i in $(seq 1 120); do ip link show tun_srsue >/dev/null 2>&1 && break; sleep 1; done; if ip link show tun_srsue >/dev/null 2>&1; then ip route replace default dev tun_srsue && echo '[ue-default] default route moved into tun_srsue'; else echo '[ue-default] tun_srsue never appeared - attach failed?'; fi"]
+
+networks:
+  default:
+    external: true
+    name: ${CORE_NET_NAME:-oai-lte-public-net}
