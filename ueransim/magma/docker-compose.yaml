@@ -1,0 +1,71 @@
+name: magma-ueransim
+# UERANSIM gNB + UE containers for Magma Integrated 5G SA (Orchestrator + Docker AGW).
+# Mirrors the style of ../free5gc/nr-gnb.yaml and ../free5gc/nr-ue.yaml.
+# nr_gnb self-starts once setup_n3_veth.sh has wired the N2/N3 veths into its netns:
+# it waits for the n2_gnb + n3_gnb links, then runs nr-gnb under a restart-on-exit loop
+# (log: container stdout + /tmp/nr-gnb.log). nr_ue auto-attaches the same way: its nr-ue retry
+# loop attaches as soon as the gNB is up (log: /tmp/nr-ue.log); docker restart magma_nr_ue forces a fresh attach.
+services:
+  nr_gnb:
+    # Magma v1.9.0 compatibility (NGAP IE121 skip + GTP-U uplink no-ext-header) is baked into
+    # this image - pull it from SWR (manifest digest sha256:5b30ee3ad77fdc64834f0bd93569aab6b807855a464c90b68901b504379e0f80,
+    # patched nr-gnb sha256 ae88a50e0455fa2996d88fa9791739edac6d954cf4f7a5ffa705b1e8237a189c);
+    # the local build toolchain (Dockerfile / scripts/patch_nr_gnb.py / nr-gnb-patched) was removed 2027-01-03.
+    # nr_ue runs the same image (only nr-gnb is patched inside it; nr-ue is stock, sha256 cc9e3e26...).
+    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_ueransim:v3.2.8-magma
+    container_name: magma_nr_gnb
+    stdin_open: true
+    tty: true
+    command:
+      - /bin/bash
+      - -c
+      - |
+        echo '[nr_gnb] waiting for N2/N3 veths - run start.sh or setup_n3_veth.sh first'
+        until ip link show n2_gnb >/dev/null 2>&1 && ip link show n3_gnb >/dev/null 2>&1; do sleep 1; done
+        echo '[nr_gnb] veths present, starting nr-gnb'
+        while true; do
+          /UERANSIM/build/nr-gnb -l -c /mnt/ueransim/gnb.yaml 2>&1 | tee /tmp/nr-gnb.log
+          echo '[nr_gnb] nr-gnb exited - restarting in 3s' | tee -a /tmp/nr-gnb.log
+          sleep 3
+        done
+    volumes:
+      - ./config:/mnt/ueransim:ro
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+    cap_add:
+      - NET_ADMIN
+    privileged: true
+    networks:
+      default:
+        ipv4_address: 10.245.70.2
+
+  nr_ue:
+    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_ueransim:v3.2.8-magma
+    container_name: magma_nr_ue
+    stdin_open: true
+    tty: true
+    command:
+      - /bin/bash
+      - -c
+      - |
+        echo '[nr_ue] auto-attach: running nr-ue (restarts every 3s on exit until the gNB is up)'
+        while true; do
+          /UERANSIM/build/nr-ue -r -l -c /mnt/ueransim/ue.yaml 2>&1 | tee /tmp/nr-ue.log
+          echo '[nr_ue] nr-ue exited - retrying in 3s' | tee -a /tmp/nr-ue.log
+          sleep 3
+        done
+    volumes:
+      - ./config:/mnt/ueransim:ro
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+    cap_add:
+      - NET_ADMIN
+    privileged: true
+    networks:
+      default:
+        ipv4_address: 10.245.70.3
+
+networks:
+  default:
+    name: magma-ueransim-net
+    external: true

@@ -1,0 +1,56 @@
+# srsRAN EN-DC (NSA) terminal-testing chain: srsenb with integrated NR secondary cell (gnb_zmq)
+# + ENDC-capable UE (ue_5g_zmq, arfcn 368500 / band 3 / pci 500 per rr_gnb_zmq.conf).
+# Anchors on the 4G core (MME) — NOT 5G SA: no NGAP/AMF involvement; NR provides the secondary carrier.
+# Values are inlined below (open5gs-only chain); `--env-file` or a local `.env` still overrides any ${VAR}.
+# Tear down the 4G chain first (shared IPs / ZMQ ports / config dir):
+#   docker compose -f docker-compose-srsran-4g.yaml down
+services:
+  srsenb_gnb:
+    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_srslte:v23.11
+    container_name: srsenb_gnb
+    stdin_open: true
+    tty: true
+    privileged: true
+    environment:
+      - COMPONENT_NAME=gnb_zmq
+      - MCC=${MCC:-460}
+      - MNC=${MNC:-09}
+      # init-script convention: the S1AP target var is named AMF_IP; the value must be the 4G MME
+      - AMF_IP=${MME_IP:-172.22.0.9}
+      - SRS_ENB_IP=${SRS_ENB_IP:-172.22.0.22}
+      - SRS_UE_IP=${SRS_UE_IP:-172.22.0.34}
+    volumes:
+      - ./config:/mnt/srslte
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+    networks:
+      default:
+        ipv4_address: ${SRS_ENB_IP:-172.22.0.22}
+
+  srsue_5g:
+    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_srslte:v23.11
+    container_name: srsue_5g
+    stdin_open: true
+    tty: true
+    privileged: true
+    environment:
+      - COMPONENT_NAME=ue_5g_zmq
+      # UE1_* must match the provisioned subscriber (T1): imsi-460090000000001, Ki/OPc = DB values
+      - UE1_IMSI=${UE1_IMSI:-460090000000001}
+      - UE1_KI=${UE1_KI:-12341234123412341234123412340000}
+      - UE1_OP=${UE1_OP:-71a121bb69baf3c0cc53fb5038a0131f}
+      - SRS_UE_IP=${SRS_UE_IP:-172.22.0.34}
+      # the NR cell is integrated in the eNB container, so the UE searches the eNB IP
+      - SRS_GNB_IP=${SRS_ENB_IP:-172.22.0.22}
+    volumes:
+      - ./config:/mnt/srslte
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+    networks:
+      default:
+        ipv4_address: ${SRS_UE_IP:-172.22.0.34}
+
+networks:
+  default:
+    external: true
+    name: ${CORE_NET_NAME:-docker_open5gs_default}

@@ -1,0 +1,26 @@
+# UERANSIM gNB configuration for Magma Integrated 5G SA (PLMN 001/01, TAC 1).
+# linkIp uses eth0 on magma-ueransim-net (10.245.70.0/24) for internal radio link simulation (UDP 4997) with nr-ue.
+# ngapIp uses dedicated RAN control-plane veth n2_gnb (172.21.0.120/24, wired to host Linux bridge br-ran
+# by /root/5gc/Auto5GC/5gc-deployments/magma/network/setup_ran_ctrl_net.sh) for N2 NGAP over SCTP to Magma AMF 172.21.0.1:38412.
+# gtpIp uses dedicated N3 veth n3_gnb (10.245.71.2) wired to OVS gtp_br0 by setup_n3_veth.sh,
+# so N3 GTP-U (src=10.245.71.2, dst=10.60.0.1) never collides with N2/default routing.
+mcc: '001'
+mnc: '01'
+
+nci: '0x000000010'
+idLength: 32
+tac: 1
+
+linkIp: 10.245.70.2
+ngapIp: 172.21.0.120
+gtpIp: 10.245.71.2
+
+amfConfigs:
+  - address: 172.21.0.1
+    port: 38412
+
+slices:
+  - sst: 1
+    sd: 0xffffff
+
+ignoreStreamIds: true

@@ -1,0 +1,6 @@
+---
+tr069:
+  interface: "ens8"
+  port: 48080
+  perf_mgmt_port: 18081  # 8081 collides with flanneld's wildcard *:8081 when k8s coexists
+  public_ip: 192.168.60.100

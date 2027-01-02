@@ -1,0 +1,95 @@
+# Based on OFFICIAL Magma v1.9.0 file: nms/docker-compose.yml
+# (verbatim upstream original also kept at ./official/docker-compose.yml for diffing;
+#  git HEAD = 1dd4cda2f42baff97de79905a4576b40412c7c19).
+# Modified minimally so this ONE official-based file works standalone WITHOUT override files:
+#   1. build: '.' -> context ${NMS_SRC:-/root/5gc/magma/nms} + network: host (uses official source
+#      Dockerfile unchanged; network: host inlined from former local override for build reliability).
+#   2. 8 relative bind paths (./docker/... and ./api etc.) -> ${NMS_SRC}/... absolute paths, because
+#      this compose file lives outside the source tree (otherwise Docker would mount empty dirs here).
+#   3. ports "8081:8081" -> "127.0.0.1:18081:8081": on hosts where flanneld (k8s Flannel CNI)
+#      binds *:8081 (or enodebd on 192.168.60.100:8081), wildcard 0.0.0.0:8081 and even
+#      loopback :8081 collide -> EADDRINUSE; 18081 is free. Container-internal port stays 8081.
+#   4. environment.NODE_OPTIONS: "--max-old-space-size=3072" inlined from former local override.
+#   5. secrets file defaults -> ${MAGMA_SRC}/.cache/test_certs/... absolute paths (same cert files).
+#   6. networks.default: {} declared explicitly (resolves to magmalte_default via COMPOSE_PROJECT_NAME).
+# Note: upstream `version: '3.6'` is retained verbatim; Compose v5 only prints a harmless obsolete warning.
+#
+# Provides all dependent services
+
+version: '3.6'
+
+services:
+  postgres:
+    image: postgres:9.5
+    volumes:
+      - nms-db:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: nms
+      POSTGRES_USER: nms
+      POSTGRES_PASSWORD: password
+
+  nginx-proxy:
+    image: nginx
+    ports:
+      - "443:443"
+    volumes:
+      - ${NMS_SRC:-/root/5gc/magma/nms}/docker/docker_ssl_proxy:/etc/nginx/conf.d
+    depends_on:
+      - magmalte
+
+  magmalte:
+    build:
+      context: ${NMS_SRC:-/root/5gc/magma/nms}
+      network: host
+    command: "/usr/local/bin/wait-for-it.sh -s -t 30 postgres:5432 -- yarn run start:dev"
+    volumes:
+      - ${NMS_SRC:-/root/5gc/magma/nms}/api:/usr/src/api
+      - ${NMS_SRC:-/root/5gc/magma/nms}/app:/usr/src/app
+      - ${NMS_SRC:-/root/5gc/magma/nms}/config:/usr/src/config
+      - ${NMS_SRC:-/root/5gc/magma/nms}/generated:/usr/src/generated
+      - ${NMS_SRC:-/root/5gc/magma/nms}/scripts:/usr/src/scripts
+      - ${NMS_SRC:-/root/5gc/magma/nms}/server:/usr/src/server
+      - ${NMS_SRC:-/root/5gc/magma/nms}/shared:/usr/src/shared
+    depends_on:
+      - postgres
+    networks:
+      - default
+      - orc8r_default
+    ports:
+      - "127.0.0.1:18081:8081"
+    environment:
+      API_CERT_FILENAME: /run/secrets/api_cert
+      API_PRIVATE_KEY_FILENAME: /run/secrets/api_key
+      API_HOST: ${API_HOST:-nginx:9443}
+      PORT: 8081
+      HOST: 0.0.0.0
+      MYSQL_HOST: postgres
+      MYSQL_PORT: 5432
+      MYSQL_DB: nms
+      MYSQL_USER: nms
+      MYSQL_PASS: password
+      MYSQL_DIALECT: postgres
+      # Tell Puppeteer to skip installing Chrome. We'll be using the installed package.
+      PUPPETEER_SKIP_DOWNLOAD: "true"
+      VERSION_TAG: LOCAL-DEV
+      NODE_OPTIONS: "--max-old-space-size=3072"
+    healthcheck:
+      test: curl -If localhost:8081/healthz
+    restart: on-failure
+    secrets:
+      - api_cert
+      - api_key
+
+secrets:
+  api_cert:
+    file: ${MAGMA_SRC:-/root/5gc/magma}/.cache/test_certs/admin_operator.pem
+  api_key:
+    file: ${MAGMA_SRC:-/root/5gc/magma}/.cache/test_certs/admin_operator.key.pem
+
+networks:
+  default: {}
+  orc8r_default:
+    external: true
+
+volumes:
+  nms-db:

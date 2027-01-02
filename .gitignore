@@ -14,3 +14,8 @@ tngfue/src/
 *.swo
 *~
 .DS_Store
+
+# Terminal-chain runtime artifacts (gate markers recreated by the scripts) and Python cache
+__pycache__/
+.s1u_ready
+.ue_ready

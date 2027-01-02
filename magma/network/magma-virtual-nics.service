@@ -1,0 +1,13 @@
+[Unit]
+Description=Magma virtual secondary NIC (single physical NIC mode)
+Wants=network-pre.target
+After=network-pre.target
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/root/5gc/Auto5GC/5gc-deployments/magma/network/setup_virtual_nics.sh --ensure-links-only
+
+[Install]
+WantedBy=multi-user.target

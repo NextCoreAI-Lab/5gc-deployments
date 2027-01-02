@@ -1,0 +1,97 @@
+# srsEPC-dedicated srsRAN 4G terminal chain (ZMQ eNB + srsUE).
+#
+# Why a separate file: ../open5gs/docker-compose-srsran-4g.yaml is target-agnostic and only
+# selects srsEPC through `--env-file env/srsepc.env` (the removed root-level
+# srsenb_zmq.yaml/srsue_zmq.yaml were open5GS-hardcoded and could not drive srsEPC).
+# Here every value defaults to the srsEPC plan, so a plain `up -d` works, and
+# `--env-file env/srsepc.env` still overrides anything when you need to tweak.
+#
+# Bring-up order (the core stack never starts terminal containers — see core-deploy):
+#   1. cd ../../srsepc && docker compose up -d   # srsepc on srs_epc_net 172.23.0.0/24
+#      (its entrypoint hook already NATs the UE pool — no separate step, no host change)
+#   2. docker compose -f docker-compose-srsepc-4g.yaml up -d
+#   3. docker logs -f srsue_zmq                  # wait for "Network attach successful"
+#      (the post_start hook below moves the UE default route into tun_srsue once it appears)
+# Teardown: docker compose -f docker-compose-srsepc-4g.yaml down
+#           cd ../../srsepc && docker compose down   # the NAT rule dies with the container
+#
+# Acceptance criteria (measured on this host, 2026-12-26):
+#   srsue_zmq : "Found PLMN: Id=00101, TAC=1" -> "Network attach successful. IP: 10.60.0.2"
+#   srsepc    : "E-RAB Context Setup. E-RAB id 5" + "UL NAS: Received Attach Complete"
+#   docker exec srsue_zmq ping -I tun_srsue -c 4 10.60.0.1 -> 0% loss (SGi gateway)
+#   docker exec srsue_zmq ping -c 10 1.1.1.1 -> 0% loss (~113 ms)
+#   ⚠ a plain `ping 8.8.8.8` BEFORE the hook fires proves nothing: eth0 owns the default
+#     route, docker NAT answers it and no packet crosses the bearer. Prove the data path on
+#     the core bridge — `tcpdump -ni br-<net-id> -s 0 -X 'udp port 2152'` must show the inner
+#     10.60.0.2 > 8.8.8.8 echo request (TEID 1 uplink) and its reply (TEID 2 downlink).
+#   8.8.8.8 rate-limits ICMP, so use 1.1.1.1 to judge loss; the capture is the real proof.
+#
+# Container names are intentionally shared with docker-compose-srsran-4g.yaml: the
+# srsRAN family runs one chain at a time (T2 open5GS and T3 srsEPC are mutually
+# exclusive). No host port is published on purpose — publishing 2152/udp would
+# collide with an open5GS SGW-U or free5GC UPF that already maps it on this host.
+
+services:
+  srsenb_zmq:
+    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_srslte:v23.11
+    container_name: srsenb_zmq
+    stdin_open: true
+    tty: true
+    privileged: true
+    environment:
+      - COMPONENT_NAME=enb_zmq
+      # PLMN broadcast by the eNB; must equal [mme] mcc/mnc in ../../srsepc/epc.conf
+      - MCC=${MCC:-001}
+      - MNC=${MNC:-01}
+      # srsepc container IP: S1AP + GTP-C/GTP-U bind address (epc.conf mme_bind_addr)
+      - MME_IP=${MME_IP:-172.23.0.10}
+      - SRS_ENB_IP=${SRS_ENB_IP:-172.23.0.25}
+      - SRS_UE_IP=${SRS_UE_IP:-172.23.0.26}
+    volumes:
+      - ./config:/mnt/srslte
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+    expose:
+      - "36412/sctp"
+      - "2152/udp"
+      - "2000/tcp"
+      - "2001/tcp"
+    networks:
+      default:
+        ipv4_address: ${SRS_ENB_IP:-172.23.0.25}
+
+  srsue_zmq:
+    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_srslte:v23.11
+    container_name: srsue_zmq
+    stdin_open: true
+    tty: true
+    privileged: true        # srsUE creates tun_srsue for the default EPS bearer
+    environment:
+      - COMPONENT_NAME=ue_zmq
+      # ue2 MILENAGE row of ../../srsepc/user_db.csv (OPc form). Changing one of the
+      # three without the others shows up as an Authentication Failure in srsepc.
+      - UE1_IMSI=${UE1_IMSI:-001010123456780}
+      - UE1_KI=${UE1_KI:-00112233445566778899aabbccddeeff}
+      - UE1_OP=${UE1_OP:-63bfa50ee6523365ff14c1f45f88737d}
+      - SRS_ENB_IP=${SRS_ENB_IP:-172.23.0.25}
+      - SRS_UE_IP=${SRS_UE_IP:-172.23.0.26}
+    volumes:
+      - ./config:/mnt/srslte
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+    expose:
+      - "2000/tcp"
+      - "2001/tcp"
+    networks:
+      default:
+        ipv4_address: ${SRS_UE_IP:-172.23.0.26}
+    # srsUE 23.11 [gw] exposes only netns/ip_devname/ip_netmask — it never installs a
+    # default route, so eth0 keeps the docker default and internet-bound traffic would
+    # bypass the bearer entirely. Wait for the EPS-bearer tun, then move the default into it.
+    post_start:
+      - command: ["sh", "-c", "for i in $(seq 1 120); do ip link show tun_srsue >/dev/null 2>&1 && break; sleep 1; done; if ip link show tun_srsue >/dev/null 2>&1; then ip route replace default via ${SGI_GW:-10.60.0.1} dev tun_srsue && echo '[ue-default] default route moved into tun_srsue'; else echo '[ue-default] tun_srsue never appeared - attach failed?'; fi"]
+
+networks:
+  default:
+    external: true
+    name: ${CORE_NET_NAME:-srs_epc_net}

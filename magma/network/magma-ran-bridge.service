@@ -1,0 +1,12 @@
+[Unit]
+Description=Magma RAN control-plane bridge br-ran (172.21.0.0/24)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/root/5gc/Auto5GC/5gc-deployments/magma/network/setup_ran_ctrl_net.sh --bridge-only
+
+[Install]
+WantedBy=multi-user.target

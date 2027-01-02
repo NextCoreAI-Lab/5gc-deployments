@@ -1,0 +1,62 @@
+# srsLTE ZMQ 4G eNB + UE containers for Magma Docker AGW.
+# Image swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_srslte:v23.11 is pulled from Huawei Cloud SWR
+# (manifest digest sha256:d2e5acbdf67a262f2553cb27fe6ea8b0932a8f22c40cc6f47b51a7b7c8dbe55f).
+# Project name is passed by start_and_test_4g.sh as `-p magma` (kept identical to the original
+# deployment so container names srsenb_zmq / srsue_zmq stay stable). Never run `down` on project `magma`;
+# always manage only `srsenb_zmq srsue_zmq` with `--no-deps` (see start_and_test_4g.sh).
+networks:
+  srslte_mgmt:
+    external: true
+    name: srslte_mgmt
+
+services:
+  srsenb_zmq:
+    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_srslte:v23.11
+    container_name: srsenb_zmq
+    privileged: true
+    stdin_open: true
+    tty: true
+    cpu_shares: 8192
+    networks:
+      srslte_mgmt:
+        ipv4_address: 172.22.1.2
+    environment:
+      - COMPONENT_NAME=enb_zmq
+      - MCC=001
+      - MNC=01
+      - MME_IP=172.21.0.1
+      - SRS_ENB_IP=172.22.1.2
+      - SRS_UE_IP=172.22.1.3
+    volumes:
+      - ./config:/mnt/srslte
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
+    # Wait for S1-U veth (s1u0, 10.245.71.110) and RAN ctrl iface (ran0, 172.21.0.110) before starting srsenb
+    command: ["/bin/sh", "-c", "while [ ! -f /mnt/srslte/.s1u_ready ]; do sleep 0.2; done; cd /mnt/srslte && /mnt/srslte/srslte_init.sh"]
+
+  srsue_zmq:
+    image: swr.cn-north-4.myhuaweicloud.com/cn_5gc/docker_srslte:v23.11
+    container_name: srsue_zmq
+    privileged: true
+    stdin_open: true
+    tty: true
+    cpu_shares: 8192
+    networks:
+      srslte_mgmt:
+        ipv4_address: 172.22.1.3
+    environment:
+      - COMPONENT_NAME=ue_zmq
+      - MCC=001
+      - MNC=01
+      - MME_IP=172.21.0.1
+      - SRS_ENB_IP=172.22.1.2
+      - SRS_UE_IP=172.22.1.3
+      - UE1_IMSI=001010123456780
+      - UE1_KI=00112233445566778899aabbccddeeff
+      - UE1_OP=63bfa50ee6523365ff14c1f45f88737d
+    volumes:
+      - ./config:/mnt/srslte
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
+    # Gate UE startup so the S1AP eNB and S1-U interface are up first
+    command: ["/bin/sh", "-c", "while [ ! -f /mnt/srslte/.ue_ready ]; do sleep 0.2; done; cd /mnt/srslte && /mnt/srslte/srslte_init.sh"]

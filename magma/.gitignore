@@ -1,0 +1,15 @@
+# Logs and packet captures (srsUE info-level logs grow fast)
+*.log
+*.pcap
+*.prev1
+*.before_ipchange
+*.bak*
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Runtime gate markers & rebuilt binaries
+tests/srslte/config/.s1u_ready
+tests/srslte/config/.ue_ready
+tests/ueransim/nr-gnb-patched

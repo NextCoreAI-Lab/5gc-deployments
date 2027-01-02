@@ -1,0 +1,26 @@
+# Local overrides merged on top of /etc/magma/pipelined.yml via
+# /var/opt/magma/configs/pipelined.yml.
+nat_iface: "ens3"
+enodeb_iface: "ens8"
+# UPF N3 GTP-U IP advertised to SMF via UserPlaneIPResourceSchema.
+# Must match OVS gtp_br0 IP so native GTP-U tunnel termination (tnl_pop) matches nw_dst.
+downlink_ip_address: "10.60.0.1"
+bridge_ip_address: "10.60.0.1"
+
+# TC-based QoS assumes the Magma-patched kernel GTP-U netdev 'gtpu_sys_2152',
+# which is absent on this stock kernel. Disable QoS so ActivateFlows succeeds.
+qos:
+  enable: false
+  impl: linux_tc
+  enable_pyroute2: true
+  max_rate: 1000000000
+  gbr_rate: 80Kbit
+  linux_tc:
+    min_idx: 2
+    max_idx: 65534
+  ovs_meter:
+    min_idx: 2
+    max_idx: 100000
+
+# Use per-gNB type=gtpu tunnel ports (g_<hex IP>) for native GTP-U encapsulation.
+ovs_multi_tunnel: true

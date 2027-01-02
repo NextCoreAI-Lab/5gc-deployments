@@ -1,0 +1,6 @@
+---
+s11_iface_name: "ens8"
+remote_sgw_ip: "127.0.0.1"
+s1ap_iface_name: "br-ran"
+s1ap_ipv6_enabled: false
+cert_dir: "/var/opt/magma/tmp/oai"
